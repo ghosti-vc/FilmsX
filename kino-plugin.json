@@ -2,12 +2,17 @@
   "id": "filmsx",
   "name": "FilmsX",
   "description": "Películas y series en español. Para reproducir necesitas la app FilmsX abierta en el mismo aparato.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "apiVersion": 20,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
-  "capabilities": ["home", "search", "episodes", "resolve"],
+  "capabilities": [
+    "home",
+    "search",
+    "episodes",
+    "resolve"
+  ],
   "hosts": [
     "albd.h4c5.com",
     "escc.k5ca.com",
@@ -25,16 +30,18 @@
       "type": "text",
       "label": "Puerto de FilmsX",
       "labelEn": "FilmsX port",
-      "hint": "Abre FilmsX, pon cualquier capítulo a reproducir y escribe aquí el número de puerto. Cambia cada vez que abres la app.",
-      "hintEn": "Open FilmsX, play any episode and type the port number here. It changes every time you open the app."
+      "default": "",
+      "hint": "Número que muestra FilmsX al reproducir",
+      "hintEn": "Number FilmsX shows while playing"
     },
     {
       "key": "did",
       "type": "text",
       "label": "ID del aparato",
       "labelEn": "Device ID",
-      "hint": "El Android ID del aparato, tal cual. Si lo dejas vacío el plugin inventa uno.",
-      "hintEn": "The device Android ID, as is. If empty the plugin makes one up."
+      "default": "",
+      "hint": "Android ID del aparato (opcional)",
+      "hintEn": "Device Android ID (optional)"
     }
   ]
 }
