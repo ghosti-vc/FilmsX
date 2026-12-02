@@ -147,7 +147,7 @@ async function raw(path, form, signedForm, sess) {
     body: form,
     timeoutMs: 15000
   });
-  if (!res.ok) kino.error("unavailable");
+  if (!res.ok) throw kino.error("unavailable", "http " + res.status, { userMessage: "CineVN no respondió. Inténtalo de nuevo en un momento." });
   return JSON.parse(decryptBody(await res.text()));
 }
 
@@ -165,7 +165,7 @@ async function post(path, form, signedForm, retry) {
   const s = path === "/api/public/init" ? null : await session();
   const j = await raw(path, form, signedForm, s);
   if (j.code === 40001 && !retry) { await store.set("sess", ""); return post(path, form, signedForm, true); }
-  if (j.code !== 10000) kino.error(j.code === 40001 ? "auth_required" : "unavailable");
+  if (j.code !== 10000) throw kino.error(j.code === 40001 ? "auth_required" : "unavailable", "código " + j.code, { userMessage: "CineVN rechazó la petición. Inténtalo más tarde." });
   return j.result !== undefined ? j.result : j;
 }
 
@@ -173,8 +173,10 @@ const arr = (j) => Array.isArray(j) ? j : (j && (j.list || j.data || j.vod_list 
 const one = (o, ...k) => { for (const n of k) if (o[n] !== undefined && o[n] !== null && o[n] !== "") return o[n]; return ""; };
 
 function toItem(v) {
+  const vid = String(one(v, "vod_id", "id", "netCineVarListVod_id"));
   return {
-    id: String(one(v, "vod_id", "id", "netCineVarListVod_id")),
+    id: vid,
+    ref: vid,
     kind: "movie",
     title: String(one(v, "vod_name", "name", "netCineVarListVod_name")),
     poster: String(one(v, "vod_pic", "pic", "netCineVarListVod_pic")),
@@ -183,15 +185,24 @@ function toItem(v) {
   };
 }
 
-export async function search(q, page) {
-  const j = await post("/api/search/result", "keyword=" + encodeURIComponent(q) + "&page=" + (page || 1) + "&psize=20");
-  return arr(j).map(toItem).filter((i) => i.id);
+export async function search(arg) {
+  await kino.sleep(0);
+  const o = arg && typeof arg === "object" ? arg : { query: arg };
+  const q = String(o.query != null ? o.query : (o.q != null ? o.q : "")).trim();
+  const page = Number(o.cursor) || 1;
+  if (!q) return { items: [] };
+  const j = await post("/api/search/result", "keyword=" + encodeURIComponent(q) + "&page=" + page + "&psize=20");
+  const items = arr(j).map(toItem).filter((i) => i.id);
+  const out = { items };
+  if (items.length >= 20) out.next = String(page + 1);
+  return out;
 }
 
 export async function home() {
+  await kino.sleep(0);
   const j = await post("/api/public/init", "invited_by=&is_install=0");
   const l = arr(j);
-  return l.length ? [{ title: "Recién agregado", genre: "peliculas", items: l.map(toItem).filter((i) => i.id) }] : [];
+  return l.length ? [{ id: "recientes", title: "Recién agregado", genre: "peliculas", items: l.map(toItem).filter((i) => i.id) }] : [];
 }
 
 export async function details(ref) {
@@ -208,9 +219,11 @@ export async function details(ref) {
 }
 
 export async function resolve(ref) {
+  await kino.sleep(0);
+  ref = String(ref || "");
   if (/^https?:/.test(ref)) return { url: ref, mime: ref.indexOf(".m3u8") > -1 ? "application/vnd.apple.mpegurl" : "video/mp4" };
   const j = await post(PLAY_PATH, "vod_id=" + encodeURIComponent(ref) + "&audio_type=0", true);
   const u = (j && (j.url || j.vod_url || (j.data && (j.data.url || j.data.vod_url)))) || "";
-  if (!u) kino.error("not_found");
+  if (!u) throw kino.error("not_found", "sin enlace", { userMessage: "CineVN no tiene video para este título." });
   return { url: String(u), mime: String(u).indexOf(".m3u8") > -1 ? "application/vnd.apple.mpegurl" : "video/mp4" };
 }
