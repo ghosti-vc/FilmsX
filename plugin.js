@@ -172,12 +172,23 @@ async function post(path, form, signedForm, retry) {
 const arr = (j) => Array.isArray(j) ? j : (j && (j.list || j.data || j.vod_list || j.items)) || [];
 const one = (o, ...k) => { for (const n of k) if (o[n] !== undefined && o[n] !== null && o[n] !== "") return o[n]; return ""; };
 
+// No se conoce con certeza qué campo marca una serie: se usan pistas (capítulos totales, notas tipo "Ep. 5", "集").
+function esSerie(v) {
+  const total = Number(one(v, "vod_total", "total")) || 0;
+  const nota = String(one(v, "vod_remarks", "remarks", "netCineVarListVod_remarks"));
+  return total > 1 || /\b(ep|eps|cap|capitulo|episodio)s?\b\.?\s*\d+|\d+\s*(eps|episodios|capitulos)|集|season|temporada|\bS\d+/i.test(nota);
+}
+
+function claves(o) {
+  try { return Object.keys(o || {}).slice(0, 40).join(","); } catch (e) { return "?"; }
+}
+
 function toItem(v) {
   const vid = String(one(v, "vod_id", "id", "netCineVarListVod_id"));
   return {
     id: vid,
     ref: vid,
-    kind: "movie",
+    kind: esSerie(v) ? "series" : "movie",
     title: String(one(v, "vod_name", "name", "netCineVarListVod_name")),
     poster: String(one(v, "vod_pic", "pic", "netCineVarListVod_pic")),
     year: one(v, "vod_year", "year"),
@@ -192,7 +203,9 @@ export async function search(arg) {
   const page = Number(o.cursor) || 1;
   if (!q) return { items: [] };
   const j = await post("/api/search/result", "keyword=" + encodeURIComponent(q) + "&page=" + page + "&psize=20");
-  const items = arr(j).map(toItem).filter((i) => i.id);
+  const lista = arr(j);
+  try { kino.log("cinevn búsqueda: " + lista.length + " resultados; campos: " + claves(lista[0])); } catch (e) {}
+  const items = lista.map(toItem).filter((i) => i.id);
   const out = { items };
   if (items.length >= 20) out.next = String(page + 1);
   return out;
@@ -216,6 +229,29 @@ export async function details(ref) {
   const direct = one(v, "vod_url", "netCineVarListVod_url");
   if (!srcs.length && direct) srcs.push({ label: "Directo", ref: String(direct) });
   return { item, sources: srcs };
+}
+
+export async function episodes(ref) {
+  await kino.sleep(0);
+  const j = await post("/api/vod/info_new", "vod_id=" + encodeURIComponent(String(ref || "")));
+  const v = Array.isArray(j) ? j[0] || {} : j;
+  let lista = arr(v.tk_list || v.list || v.play_list || []);
+  try { kino.log("cinevn info campos: " + claves(v) + " | entradas: " + lista.length + " | campos de una entrada: " + claves(lista[0])); } catch (e) {}
+  // Si no hay lista propia, se intenta con la lista de reproducción estilo "nombre$url#nombre$url".
+  if (!lista.length && typeof v.vod_play_url === "string" && v.vod_play_url) {
+    lista = v.vod_play_url.split("$$$")[0].split("#").map((x) => { const p = x.split("$"); return { name: p[0], url: p[1] || p[0] }; });
+  }
+  const out = [];
+  for (let i = 0; i < lista.length && out.length < 3000; i++) {
+    const t = lista[i];
+    const u = String(one(t, "netCineVarListVod_url", "vod_url", "url"));
+    if (!u) continue;
+    const nombre = String(one(t, "netCineVarListVod_name", "name", "show")) || ("Episodio " + (i + 1));
+    const n = Number((/\d+/.exec(nombre) || [])[0]) || (i + 1);
+    out.push({ season: 1, number: n, ref: u, title: nombre.slice(0, 120) });
+  }
+  if (!out.length) throw kino.error("not_found", "sin episodios", { userMessage: "CineVN no trae episodios para este título." });
+  return { episodes: out };
 }
 
 export async function resolve(ref) {
