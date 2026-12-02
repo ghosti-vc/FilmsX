@@ -1,12 +1,13 @@
 {
-  "id": "filmsx",
-  "name": "FilmsX",
-  "description": "Películas y series en español",
-  "version": "0.1.3",
+  "id": "cinevn",
+  "name": "CineVN",
+  "description": "Películas y series en español desde la API de CineVN.",
+  "version": "0.1.0",
   "apiVersion": 4,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "capabilities": ["search", "home", "episodes", "resolve"],
-  "hosts": ["movievn.z3azky.com", "movievn.m5e7.com"],
-  "streamHosts": "any"
+  "author": "ghosti-vc",
+  "hosts": ["movievn.z3azky.com"],
+  "streamHosts": "any",
+  "capabilities": ["search", "home", "details", "resolve", "download"]
 }
