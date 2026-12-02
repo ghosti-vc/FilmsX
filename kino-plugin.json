@@ -2,12 +2,13 @@
   "id": "cinevn",
   "name": "CineVN",
   "description": "Películas y series en español desde la API de CineVN.",
-  "version": "0.1.0",
-  "apiVersion": 4,
+  "version": "0.1.1",
+  "apiVersion": 20,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
   "hosts": ["movievn.z3azky.com"],
+  "fetchHosts": "any",
   "streamHosts": "any",
-  "capabilities": ["search", "home", "details", "resolve", "download"]
+  "capabilities": ["home", "search", "resolve", "download"]
 }
