@@ -1,14 +1,37 @@
 {
   "id": "filmsx",
   "name": "FilmsX",
-  "description": "Películas y series en español",
-  "version": "0.1.0",
+  "description": "Películas y series en español. Para reproducir necesitas la app FilmsX abierta en el mismo aparato.",
+  "version": "0.2.0",
   "apiVersion": 9,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
   "capabilities": ["home", "search", "details", "episodes", "resolve"],
-  "hosts": ["movievn.z3azky.com", "movievn.m5e7.com", "surfclick.vd7au6.com", "surfclick.g8w6.com"],
+  "hosts": [
+    "albd.h4c5.com",
+    "escc.k5ca.com",
+    "esbbu.k5ca.com",
+    "mecc.k5ca.com",
+    "0000.k0j5n7.com",
+    "127.0.0.1",
+    "movievn.z3azky.com",
+    "movievn.m5e7.com"
+  ],
   "fetchHosts": "any",
-  "streamHosts": "any"
+  "streamHosts": "any",
+  "settings": [
+    {
+      "key": "port",
+      "type": "text",
+      "title": "Puerto de FilmsX",
+      "description": "Abre FilmsX, pon cualquier capítulo a reproducir y escribe aquí el número de puerto. Cambia cada vez que abres la app, así que hay que repetirlo."
+    },
+    {
+      "key": "did",
+      "type": "text",
+      "title": "ID del aparato",
+      "description": "El Android ID del aparato, tal cual (lo muestra cualquier app de «Android ID»). Si lo dejas vacío el plugin inventa uno y prueba suerte."
+    }
+  ]
 }
