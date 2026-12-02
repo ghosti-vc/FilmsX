@@ -60,7 +60,7 @@ function desBlock(blk, ks, dec) {
 }
 
 const add = (s, k) => { for (let i = 0; i < 16; i++) s[i] ^= k[i]; };
-// El estado va en orden por columnas: s[4*c + r]. ShiftRows mueve la fila r, no la columna r.
+// El estado va en orden por columnas: s[4*c + r]. ShiftRows mueve la fila r.
 const shift = (s) => { const t = s.slice(); for (let r = 1; r < 4; r++) for (let c = 0; c < 4; c++) s[4 * c + r] = t[4 * ((c + r) & 3) + r]; };
 const invShift = (s) => { const t = s.slice(); for (let r = 1; r < 4; r++) for (let c = 0; c < 4; c++) s[4 * c + r] = t[4 * ((c - r + 4) & 3) + r]; };
 const gm = (a, b) => { let p = 0; for (let i = 0; i < 8; i++) { if (b & 1) p ^= a; const h = a & 0x80; a = (a << 1) & 255; if (h) a ^= 0x1b; b >>= 1; } return p; };
@@ -114,8 +114,7 @@ const de = (b) => desBlock(desBlock(desBlock(b, DK[2], false), DK[1], true), DK[
 const txt = (b, bs) => {
   let n = 0; const l = b[b.length - 1];
   if (l > 0 && l <= bs) { let ok = true; for (let i = 0; i < l; i++) if (b[b.length - 1 - i] !== l) { ok = false; break; } if (ok) n = l; }
-  const s = b.subarray(0, b.length - n);
-  return new TextDecoder("utf-8").decode(s);
+  return new TextDecoder("utf-8").decode(b.subarray(0, b.length - n));
 };
 
 function decryptBody(raw) {
@@ -129,4 +128,226 @@ function decryptBody(raw) {
     } catch (e) {}
   }
   return ultimo;
+}
+
+const HOST = "https://movievn.z3azky.com";
+const SALT = "47Q8tBqO4YqrMHf4";
+const VERSION = "40000";
+const PLAY_PATH = "/api/vod/play";
+
+// MD5 propio (el sandbox no trae crypto). Devuelve el hash en hexadecimal.
+function md5(str) {
+  const u = unescape(encodeURIComponent(String(str)));
+  const n = u.length, w = [];
+  for (let i = 0; i < n; i++) w[i >> 2] |= u.charCodeAt(i) << ((i % 4) * 8);
+  w[n >> 2] |= 0x80 << ((n % 4) * 8);
+  const len = (((n + 8) >> 6) + 1) * 16;
+  for (let i = w.length; i < len; i++) w[i] = 0;
+  w[len - 2] = n * 8;
+  const K = [], R = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) | 0;
+  let a0 = 0x67452301, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476;
+  for (let o = 0; o < len; o += 16) {
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      const sh = R[(i >> 4) * 4 + (i % 4)];
+      const x = (A + F + K[i] + (w[o + g] | 0)) | 0;
+      A = D; D = C; C = B;
+      B = (B + ((x << sh) | (x >>> (32 - sh)))) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  let out = "";
+  [a0, b0, c0, d0].forEach((v) => { for (let i = 0; i < 4; i++) out += ("0" + ((v >>> (i * 8)) & 255).toString(16)).slice(-2); });
+  return out;
+}
+
+const store = {
+  async get(k) { return kino.storage.getItem ? kino.storage.getItem(k) : kino.storage.get(k); },
+  async set(k, v) { return kino.storage.setItem ? kino.storage.setItem(k, v) : kino.storage.set(k, v); }
+};
+
+async function deviceId() {
+  let d = await store.get("did");
+  if (!d) {
+    d = "";
+    for (let i = 0; i < 16; i++) d += "0123456789abcdef"[Math.floor(Math.random() * 16)];
+    await store.set("did", d);
+  }
+  return d;
+}
+
+async function raw(path, form, signedForm, sess) {
+  const d = await deviceId();
+  const ct = String(Date.now());
+  const sign = md5(SALT + d + ct).toUpperCase();
+  if (signedForm) form += "&cur_time=" + ct + "&sign=" + sign;
+  const res = await kino.fetch(HOST + path, {
+    method: "POST",
+    headers: {
+      "User-Agent": "okhttp/4.9.3",
+      app_id: "movievn", package_name: "com.movievn.cinevi", version: VERSION,
+      sys_platform: "2", mob_mfr: "xiaomi", mobmodel: "M2101K7AG", sysrelease: "12",
+      device_id: d, androidid: d, gaid: "00000000-0000-0000-0000-000000000000",
+      channel_code: "movievn_1006", cur_time: ct, sign,
+      token: sess ? sess.token : "", user_id: sess ? String(sess.uid) : "",
+      is_vvv: "0", is_language: "es", is_display: "es", app_language: "es", en_al: "0",
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
+    body: form,
+    timeoutMs: 15000
+  });
+  if (!res.ok) throw kino.error("unavailable", "http " + res.status, { userMessage: "CineVN no respondió. Inténtalo de nuevo en un momento." });
+  const crudo = String(await res.text());
+  const vista = (t) => String(t).slice(0, 48).replace(/[^\x20-\x7e]/g, "?");
+  let texto = "";
+  if (/^\s*[\[{]/.test(crudo)) {
+    texto = crudo; // respuesta sin cifrar (por ejemplo un aviso de error)
+  } else {
+    try { texto = decryptBody(crudo); } catch (e) {
+      kino.log("cinevn " + path + ": no se pudo descifrar; http " + res.status + "; largo " + crudo.length + "; inicio: " + vista(crudo));
+      throw kino.error("unavailable", "respuesta ilegible", { userMessage: "CineVN respondió algo que no se puede leer." });
+    }
+  }
+  try {
+    return JSON.parse(texto);
+  } catch (e) {
+    kino.log("cinevn " + path + ": no es JSON; http " + res.status + "; largo crudo " + crudo.length + "; inicio crudo: " + vista(crudo) + "; inicio descifrado: " + vista(texto));
+    throw kino.error("unavailable", "respuesta no válida", { userMessage: "CineVN respondió algo que no se puede leer." });
+  }
+}
+
+async function session() {
+  const c = await store.get("sess");
+  if (c) return JSON.parse(c);
+  const j = await raw("/api/public/init", "invited_by=&is_install=0", false, null);
+  const u = (j.result && j.result.user_info) || {};
+  const s = { token: u.token || "", uid: u.user_id || 0 };
+  if (s.token) await store.set("sess", JSON.stringify(s));
+  return s;
+}
+
+async function post(path, form, signedForm, retry) {
+  const s = path === "/api/public/init" ? null : await session();
+  const j = await raw(path, form, signedForm, s);
+  if (j.code === 40001 && !retry) { await store.set("sess", ""); return post(path, form, signedForm, true); }
+  if (j.code !== 10000) throw kino.error(j.code === 40001 ? "auth_required" : "unavailable", "código " + j.code, { userMessage: "CineVN rechazó la petición. Inténtalo más tarde." });
+  return j.result !== undefined ? j.result : j;
+}
+
+const arr = (j) => Array.isArray(j) ? j : (j && (j.list || j.data || j.vod_list || j.items)) || [];
+const one = (o, ...k) => { for (const n of k) if (o[n] !== undefined && o[n] !== null && o[n] !== "") return o[n]; return ""; };
+
+// No se sabe con certeza qué campo marca una serie: se usan pistas.
+function esSerie(v) {
+  const total = Number(one(v, "vod_total", "total")) || 0;
+  const nota = String(one(v, "vod_remarks", "remarks", "netCineVarListVod_remarks"));
+  return total > 1 || /\b(ep|eps|cap|capitulo|episodio)s?\b\.?\s*\d+|\d+\s*(eps|episodios|capitulos)|集|season|temporada|\bS\d+/i.test(nota);
+}
+
+function claves(o) {
+  try { return Object.keys(o || {}).slice(0, 40).join(","); } catch (e) { return "?"; }
+}
+
+function toItem(v) {
+  const vid = String(one(v, "vod_id", "id", "netCineVarListVod_id"));
+  const serie = esSerie(v);
+  return {
+    id: vid,
+    ref: vid,
+    kind: serie ? "series" : "movie",
+    genres: serie ? ["series"] : ["peliculas"],
+    title: String(one(v, "vod_name", "name", "netCineVarListVod_name")),
+    poster: String(one(v, "vod_pic", "pic", "netCineVarListVod_pic")),
+    year: one(v, "vod_year", "year"),
+    plot: String(one(v, "vod_blurb", "blurb", "vod_content"))
+  };
+}
+
+export async function search(arg) {
+  await kino.sleep(0);
+  const o = arg && typeof arg === "object" ? arg : { query: arg };
+  const q = String(o.query != null ? o.query : (o.q != null ? o.q : "")).trim();
+  const page = Number(o.cursor) || 1;
+  if (!q) return { items: [] };
+  const j = await post("/api/search/result", "kw=" + encodeURIComponent(q) + "&page=" + page + "&psize=20");
+  const lista = arr(j);
+  try { kino.log("cinevn búsqueda: " + lista.length + " resultados; campos: " + claves(lista[0])); } catch (e) {}
+  const items = lista.map(toItem).filter((i) => i.id);
+  const out = { items };
+  if (items.length >= 20) out.next = String(page + 1);
+  return out;
+}
+
+export async function home() {
+  await kino.sleep(0);
+  const j = await post("/api/public/init", "invited_by=&is_install=0");
+  const conf = (j && j.sys_conf) || {};
+  const palabras = [];
+  const push = (s) => { s = String(s || "").trim(); if (s && palabras.indexOf(s) < 0) palabras.push(s); };
+  String(conf.eye_search_keyword || "").split(",").forEach(push);
+  String(conf.vod_tags || "").split(",").forEach(push);
+  const filas = [];
+  for (let i = 0; i < palabras.length && filas.length < 6; i++) {
+    try {
+      const r = await post("/api/search/result", "kw=" + encodeURIComponent(palabras[i]) + "&page=1&psize=20");
+      const items = arr(r).map(toItem).filter((x) => x.id);
+      if (items.length) filas.push({ id: "f" + filas.length, title: palabras[i], genre: "peliculas", items });
+    } catch (e) {}
+  }
+  if (!filas.length) {
+    const l = arr(j);
+    if (l.length) filas.push({ id: "recientes", title: "Recién agregado", genre: "peliculas", items: l.map(toItem).filter((x) => x.id) });
+  }
+  return filas;
+}
+
+export async function details(ref) {
+  const j = await post("/api/vod/info_new", "vod_id=" + encodeURIComponent(ref), true);
+  const v = Array.isArray(j) ? j[0] || {} : j;
+  const item = toItem(v);
+  const srcs = arr(v.tk_list || v.list || v.play_list || []).map((t) => ({
+    label: String(one(t, "netCineVarListVod_name", "name", "show")),
+    ref: String(one(t, "netCineVarListVod_url", "vod_url", "url"))
+  })).filter((s) => s.ref);
+  const direct = one(v, "vod_url", "netCineVarListVod_url");
+  if (!srcs.length && direct) srcs.push({ label: "Directo", ref: String(direct) });
+  return { item, sources: srcs };
+}
+
+export async function episodes(ref) {
+  await kino.sleep(0);
+  const j = await post("/api/vod/info_new", "vod_id=" + encodeURIComponent(String(ref || "")), true);
+  const v = Array.isArray(j) ? j[0] || {} : j;
+  let lista = arr(v.tk_list || v.list || v.play_list || []);
+  try { kino.log("cinevn info campos: " + claves(v) + " | entradas: " + lista.length + " | campos de una entrada: " + claves(lista[0])); } catch (e) {}
+  if (!lista.length && typeof v.vod_play_url === "string" && v.vod_play_url) {
+    lista = v.vod_play_url.split("$$$")[0].split("#").map((x) => { const p = x.split("$"); return { name: p[0], url: p[1] || p[0] }; });
+  }
+  const out = [];
+  for (let i = 0; i < lista.length && out.length < 3000; i++) {
+    const t = lista[i];
+    const u = String(one(t, "netCineVarListVod_url", "vod_url", "url"));
+    if (!u) continue;
+    const nombre = String(one(t, "netCineVarListVod_name", "name", "show")) || ("Episodio " + (i + 1));
+    const n = Number((/\d+/.exec(nombre) || [])[0]) || (i + 1);
+    out.push({ season: 1, number: n, ref: u, title: nombre.slice(0, 120) });
+  }
+  if (!out.length) throw kino.error("not_found", "sin episodios", { userMessage: "CineVN no trae episodios para este título." });
+  return { episodes: out };
+}
+
+export async function resolve(ref) {
+  await kino.sleep(0);
+  ref = String(ref || "");
+  if (/^https?:/.test(ref)) return { url: ref, mime: ref.indexOf(".m3u8") > -1 ? "application/vnd.apple.mpegurl" : "video/mp4" };
+  const j = await post(PLAY_PATH, "vod_id=" + encodeURIComponent(ref) + "&audio_type=0", true);
+  const u = (j && (j.url || j.vod_url || (j.data && (j.data.url || j.data.vod_url)))) || "";
+  if (!u) throw kino.error("not_found", "sin enlace", { userMessage: "CineVN no tiene video para este título." });
+  return { url: String(u), mime: String(u).indexOf(".m3u8") > -1 ? "application/vnd.apple.mpegurl" : "video/mp4" };
 }
