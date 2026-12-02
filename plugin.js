@@ -159,13 +159,13 @@ async function call(path, form, get) {
   const crudo = String(await res.text());
   let texto = crudo;
   if (!/^\s*[\[{]/.test(crudo)) texto = decrypt(crudo);
-  if (!texto) kino.error("unavailable", "respuesta ilegible", { userMessage: T("FilmsX respondió algo que no se puede leer.", "FilmsX sent something unreadable.") });
+  if (!texto) throw kino.error("unavailable", "respuesta ilegible", { userMessage: T("FilmsX respondió algo que no se puede leer.", "FilmsX sent something unreadable.") });
   let j;
   try { j = JSON.parse(texto); } catch (e) {
-    kino.error("unavailable", "respuesta no válida", { userMessage: T("FilmsX respondió algo que no se puede leer.", "FilmsX sent something unreadable.") });
+    throw kino.error("unavailable", "respuesta no válida", { userMessage: T("FilmsX respondió algo que no se puede leer.", "FilmsX sent something unreadable.") });
   }
   if (j.code !== undefined && j.code !== 10000) {
-    kino.error(j.code === 40001 ? "auth_required" : "unavailable", "código " + j.code, { userMessage: T("FilmsX rechazó la petición. Inténtalo más tarde.", "FilmsX refused the request. Try again later.") });
+    throw kino.error(j.code === 40001 ? "auth_required" : "unavailable", "código " + j.code, { userMessage: T("FilmsX rechazó la petición. Inténtalo más tarde.", "FilmsX refused the request. Try again later.") });
   }
   return j.result !== undefined ? j.result : j;
 }
@@ -188,6 +188,7 @@ function toItem(v) {
     id: id,
     ref: id,
     type: serie ? "series" : "movie",
+    kind: serie ? "series" : "movie",
     genres: serie ? ["series"] : ["peliculas"],
     title: String(one(v, "vod_name", "name")),
     poster: String(one(v, "vod_pic", "pic")),
@@ -306,12 +307,16 @@ export async function episodes(ref) {
 export async function resolve(ref) {
   await kino.sleep(0);
   const p = parseRef(ref);
-  const set = kino.settings || {};
-  const port = String(set.port || "").trim();
+  const ajuste = (k) => {
+    try { const v = kino.config.get(k); if (v) return String(v).trim(); } catch (e) {}
+    try { const v = (kino.settings || {})[k]; if (v) return String(v).trim(); } catch (e) {}
+    return "";
+  };
+  const port = ajuste("port");
   if (!port) {
-    kino.error("auth_required", "sin puerto", { userMessage: T("Abre FilmsX, reproduce un capítulo y escribe el puerto en los ajustes del plugin.", "Open FilmsX, play an episode and type the port in the plugin settings.") });
+    throw kino.error("auth_required", "sin puerto", { userMessage: T("Abre FilmsX, reproduce un capítulo y escribe el puerto en los ajustes del plugin.", "Open FilmsX, play an episode and type the port in the plugin settings.") });
   }
-  let did = String(set.did || "").trim();
+  let did = ajuste("did");
   if (!did) {
     did = (await st.get("did")) || "";
     if (!did) { did = azar(22); await st.set("did", did); }
