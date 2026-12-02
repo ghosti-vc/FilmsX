@@ -180,7 +180,23 @@ async function raw(path, form, signedForm, sess) {
     timeoutMs: 15000
   });
   if (!res.ok) throw kino.error("unavailable", "http " + res.status, { userMessage: "CineVN no respondió. Inténtalo de nuevo en un momento." });
-  return JSON.parse(decryptBody(await res.text()));
+  const crudo = String(await res.text());
+  const vista = (t) => String(t).slice(0, 48).replace(/[^\x20-\x7e]/g, "?");
+  let texto = "";
+  if (/^\s*[\[{]/.test(crudo)) {
+    texto = crudo; // respuesta sin cifrar (por ejemplo un aviso de error)
+  } else {
+    try { texto = decryptBody(crudo); } catch (e) {
+      kino.log("cinevn " + path + ": no se pudo descifrar; http " + res.status + "; largo " + crudo.length + "; inicio: " + vista(crudo));
+      throw kino.error("unavailable", "respuesta ilegible", { userMessage: "CineVN respondió algo que no se puede leer." });
+    }
+  }
+  try {
+    return JSON.parse(texto);
+  } catch (e) {
+    kino.log("cinevn " + path + ": no es JSON; http " + res.status + "; largo crudo " + crudo.length + "; inicio crudo: " + vista(crudo) + "; inicio descifrado: " + vista(texto));
+    throw kino.error("unavailable", "respuesta no válida", { userMessage: "CineVN respondió algo que no se puede leer." });
+  }
 }
 
 async function session() {
