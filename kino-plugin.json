@@ -2,11 +2,11 @@
   "id": "filmsx",
   "name": "FilmsX",
   "description": "Películas y series en español",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 4,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "capabilities": ["search", "home", "details", "resolve"],
+  "capabilities": ["search", "home", "episodes", "resolve"],
   "hosts": ["movievn.z3azky.com", "movievn.m5e7.com"],
   "streamHosts": "any"
 }
