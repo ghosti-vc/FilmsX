@@ -48,12 +48,13 @@ async function iniciar() {
   }
 }
 
-async function api(path, form, sinInicio) {
+async function api(path, form, sinInicio, conFirma) {
   if (!sinInicio) await iniciar();
   const d = await did();
   const ct = String(Date.now());
   const s = await sign(d, ct);
-  const campos = form || {};
+  const campos = Object.assign({}, form || {});
+  if (conFirma) { campos.cur_time = ct; campos.sign = s; }
   const body = Object.keys(campos).map((k) => enc(k) + "=" + enc(campos[k])).join("&");
   const res = await kino.fetch(BASE + path, {
     method: "POST",
@@ -134,7 +135,9 @@ let DIAG = false;
 function list(arr) {
   if (!DIAG && Array.isArray(arr) && arr[0] && typeof arr[0] === "object") {
     DIAG = true;
-    kino.log("campos del título: " + Object.keys(arr[0]).slice(0, 30).join(","));
+    kino.log("campos del título: " + Object.keys(arr[0]).slice(0, 40).join(","));
+    const a0 = arr[0];
+    kino.log("valores: id=" + a0.id + " type_id=" + a0.type_id + " type_pid=" + a0.type_pid + " serial=" + a0.vod_serial + " isend=" + a0.vod_isend + " total=" + a0.vod_total + " pic=" + String(a0.vod_pic || "").slice(0, 60));
   }
   const out = [];
   const vistos = {};
@@ -179,11 +182,30 @@ export async function search(arg) {
   return out;
 }
 
+// El servidor contesta "system err-or" si la petición no trae lo que espera: se prueban las variantes
+// más probables y se recuerda la que funcione.
 async function detail(id) {
-  const d = await did();
-  const ct = String(Date.now());
-  const s = await sign(d, ct);
-  return api("/api/vod/info_new", { video_id: id, audio_type: 1, cur_time: ct, sign: s });
+  const nombres = ["video_id", "vod_id", "id"];
+  const guardado = await kino.storage.get("detalle_var");
+  const combos = [];
+  for (const firma of [false, true]) for (const n of nombres) combos.push(n + "|" + (firma ? "1" : "0"));
+  const orden = guardado && combos.indexOf(guardado) >= 0 ? [guardado].concat(combos.filter((c) => c !== guardado)) : combos;
+  let ultimo = null;
+  for (const c of orden) {
+    const p = c.split("|");
+    const f = {};
+    f[p[0]] = id;
+    f.audio_type = 1;
+    try {
+      const r = await api("/api/vod/info_new", f, false, p[1] === "1");
+      await kino.storage.set("detalle_var", c);
+      kino.log("detalle ok con " + c);
+      return r;
+    } catch (e) {
+      ultimo = e;
+    }
+  }
+  throw ultimo || kino.error("unavailable", "detalle");
 }
 
 function idDe(ref) {
