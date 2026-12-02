@@ -1,8 +1,9 @@
 // FilmsX para Kino. Películas y series en español.
 const BASE = "https://movievn.z3azky.com";
 const SALT = "47Q8tBqO4YqrMHf4";
-const KEY = "dsawdf634eebGFHITR5UT9kS";
-const IV = "32456738";
+// Las respuestas vienen cifradas con AES-128-CBC (la app: fp/a.smali). El texto completo es base64.
+const AES_KEY = "0123456789123456";
+const AES_IV = "2015030120123456";
 
 function idSeguro(s) { return String(s || "").replace(/[^A-Za-z0-9._~-]/g, "-").slice(0, 110) || "x"; }
 function enc(v) { return encodeURIComponent(String(v)); }
@@ -23,20 +24,32 @@ async function sign(d, ct) {
 async function dec(text) {
   const raw = String(text || "").trim();
   if (!raw || raw.charAt(0) === "{" || raw.charAt(0) === "[") return raw;
-  const body = raw.indexOf("SHOK") === 0 ? raw.slice(4) : raw;
   try {
-    return await kino.crypto.decrypt("des-ede3-cbc", {
-      key: KEY, iv: IV, data: body,
+    const out = await kino.crypto.decrypt("aes-128-cbc", {
+      key: AES_KEY, iv: AES_IV, data: raw.replace(/\s+/g, ""),
       keyEncoding: "utf8", ivEncoding: "utf8",
       inputEncoding: "base64", outputEncoding: "utf8"
     });
+    return String(out).trim();
   } catch (e) {
     kino.log("dec " + String((e && (e.code || e.message)) || e).slice(0, 60));
     return raw;
   }
 }
 
-async function api(path, form) {
+async function iniciar() {
+  const ya = await kino.storage.get("init_ok");
+  if (ya) return;
+  try {
+    await api("/api/public/init", { invited_by: "", is_install: 0 }, true);
+    await kino.storage.set("init_ok", "1", { ttlMs: 86400000 });
+  } catch (e) {
+    kino.log("init: " + String((e && (e.code || e.message)) || e).slice(0, 60));
+  }
+}
+
+async function api(path, form, sinInicio) {
+  if (!sinInicio) await iniciar();
   const d = await did();
   const ct = String(Date.now());
   const s = await sign(d, ct);
@@ -77,8 +90,13 @@ async function api(path, form) {
     kino.log("raw " + path + " " + String(txt).slice(0, 120));
     throw kino.error("unavailable", "respuesta no válida");
   }
-  if (j && j.code && j.code !== 1 && j.code !== 200) throw kino.error("unavailable", "code " + j.code);
-  return j && j.data !== undefined ? j.data : j;
+  if (j && j.code && j.code !== 1 && j.code !== 200 && j.code !== 10000) {
+    kino.log("api " + path + " code " + j.code + " " + String(j.message || "").slice(0, 60));
+    throw kino.error("unavailable", "code " + j.code);
+  }
+  if (!j) return j;
+  if (j.result !== undefined) return j.result;
+  return j.data !== undefined ? j.data : j;
 }
 
 function https(u) {
@@ -112,7 +130,12 @@ function item(v) {
   return it;
 }
 
+let DIAG = false;
 function list(arr) {
+  if (!DIAG && Array.isArray(arr) && arr[0] && typeof arr[0] === "object") {
+    DIAG = true;
+    kino.log("campos del título: " + Object.keys(arr[0]).slice(0, 30).join(","));
+  }
   const out = [];
   const vistos = {};
   for (const v of Array.isArray(arr) ? arr : []) {
