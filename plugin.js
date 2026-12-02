@@ -112,6 +112,38 @@ const SALT = "47Q8tBqO4YqrMHf4";
 const VERSION = "40000";
 const PLAY_PATH = "/api/vod/play";
 
+// MD5 propio (Kino no trae kino.crypto.md5). Devuelve el hash en hexadecimal.
+function md5(str) {
+  const u = unescape(encodeURIComponent(String(str)));
+  const n = u.length, w = [];
+  for (let i = 0; i < n; i++) w[i >> 2] |= u.charCodeAt(i) << ((i % 4) * 8);
+  w[n >> 2] |= 0x80 << ((n % 4) * 8);
+  const len = (((n + 8) >> 6) + 1) * 16;
+  for (let i = w.length; i < len; i++) w[i] = 0;
+  w[len - 2] = n * 8;
+  const K = [], R = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) | 0;
+  let a0 = 0x67452301, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476;
+  for (let o = 0; o < len; o += 16) {
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      const sh = R[(i >> 4) * 4 + (i % 4)];
+      const x = (A + F + K[i] + (w[o + g] | 0)) | 0;
+      A = D; D = C; C = B;
+      B = (B + ((x << sh) | (x >>> (32 - sh)))) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  let out = "";
+  [a0, b0, c0, d0].forEach((v) => { for (let i = 0; i < 4; i++) out += ("0" + ((v >>> (i * 8)) & 255).toString(16)).slice(-2); });
+  return out;
+}
+
 const store = {
   async get(k) { return kino.storage.getItem ? kino.storage.getItem(k) : kino.storage.get(k); },
   async set(k, v) { return kino.storage.setItem ? kino.storage.setItem(k, v) : kino.storage.set(k, v); }
@@ -130,7 +162,7 @@ async function deviceId() {
 async function raw(path, form, signedForm, sess) {
   const d = await deviceId();
   const ct = String(Date.now());
-  const sign = (await kino.crypto.md5(SALT + d + ct)).toUpperCase();
+  const sign = md5(SALT + d + ct).toUpperCase();
   if (signedForm) form += "&cur_time=" + ct + "&sign=" + sign;
   const res = await kino.fetch(HOST + path, {
     method: "POST",
