@@ -66,15 +66,18 @@ async function get(url, extra) {
   return r;
 }
 
+// Busca tarjetas de película en el HTML. La clase puede traer otras clases antes o después
+// de "MovieCard" (p. ej. class="grid-item MovieCard lazy"), así que no se exige que la
+// clase empiece justo con ese nombre: solo que la palabra "MovieCard" aparezca en algún lugar.
 function cardList(html) {
   const out = [];
   const re =
-    /<a[^>]*class="MovieCard[^"]*"[^>]*href="(?:https:\/\/pelisxd\.com)?\/pelicula\/([^"]+)"[^>]*>([\s\S]{0,1600}?)<\/a>/g;
+    /<a[^>]*class="[^"]*\bMovieCard\w*\b[^"]*"[^>]*href="(?:https:\/\/pelisxd\.com)?\/pelicula\/([^"]+)"[^>]*>([\s\S]{0,1600}?)<\/a>/g;
   let m;
   while ((m = re.exec(html))) {
     const chunk = m[2];
     const img = /src="([^"]+)"/.exec(chunk);
-    const title = /<h3[^>]*>([^<]+)<\/h3>/.exec(chunk);
+    const title = /<h[23][^>]*>([^<]+)<\/h[23]>/.exec(chunk);
     const year = /__year">(\d{4})</.exec(chunk);
     const rate = /⭐\s*(?:<!-- -->)?([\d.]+)/.exec(chunk);
     if (!title) continue;
@@ -88,6 +91,35 @@ function cardList(html) {
     if (img) item.poster = img[1];
     if (year) item.year = +year[1];
     if (rate) item.rating = +rate[1];
+    out.push(item);
+  }
+  return out;
+}
+
+// Respaldo: si no se encontró ninguna tarjeta con el patrón de arriba (la página de
+// búsqueda puede usar una plantilla distinta a la del catálogo), se buscan directamente
+// los enlaces a /pelicula/<slug> y el título más cercano, sin depender del nombre de la clase.
+function cardListLoose(html) {
+  const out = [];
+  const seen = {};
+  const re = /href="(?:https:\/\/pelisxd\.com)?\/pelicula\/([^"?#]+)"[^>]*>([\s\S]{0,700}?)<\/a>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const slug = m[1];
+    if (seen[slug]) continue;
+    const chunk = m[2];
+    const title = /<h[1-4][^>]*>([^<]+)<\/h[1-4]>/.exec(chunk) || /alt="([^"]{2,120})"/.exec(chunk);
+    if (!title) continue;
+    seen[slug] = 1;
+    const img = /src="([^"]+)"/.exec(chunk);
+    const item = {
+      id: slug,
+      ref: slug,
+      title: unesc(title[1]).trim(),
+      kind: "movie",
+      url: BASE + "/pelicula/" + slug,
+    };
+    if (img) item.poster = img[1];
     out.push(item);
   }
   return out;
@@ -126,9 +158,26 @@ export async function home() {
 
 export async function search(q) {
   const r = await get(BASE + "/buscar?q=" + encodeURIComponent(q));
-  return cardList(await r.text()).slice(0, 100);
+  const html = await r.text();
+  let items = cardList(html).slice(0, 100);
+  if (!items.length) {
+    items = cardListLoose(html).slice(0, 100);
+    kino.log(
+      "búsqueda '" + String(q).slice(0, 40) + "': 0 con el patrón normal, " +
+      items.length + " con el respaldo (bytes=" + html.length + ")"
+    );
+    if (!items.length) {
+      // No se encontró ninguna tarjeta por ningún método: se deja un rastro de la página
+      // (sin el contenido completo) para saber si cambió la plantilla o si no hay resultados.
+      const hasPelicula = /\/pelicula\//.test(html);
+      kino.log(
+        "búsqueda: la página " + (hasPelicula ? "sí" : "no") + " tiene enlaces /pelicula/; " +
+        "inicio=" + html.replace(/\s+/g, " ").slice(0, 200)
+      );
+    }
+  }
+  return items;
 }
-
 export async function details(id) {
   const slug = String(id).split(":")[1] || String(id);
   const r = await get(BASE + "/pelicula/" + slug);
