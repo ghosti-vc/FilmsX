@@ -568,40 +568,17 @@ export async function resolve(ref) {
   }
   if (!list.length) fail("unavailable", "sin servidores conocidos");
 
-  // Se prueban todos los servidores a la vez (antes era uno por uno): el que responda
-  // primero ya no espera a que los lentos (el PoW de Byse puede tardar varios segundos) terminen.
-  const deadline = Date.now() + 18000;
-  const reasons = [];
-  let jobs = list.slice(0, 6).map((s) => ({
-    s,
-    p: (s.kind === "dood" ? resolveDood(s.url) : resolveByse(s.url))
-      .then((st) => ({ ok: true, st }))
-      .catch((e) => {
-        const why = String((e && e.code) || (e && e.message) || e);
-        reasons.push(s.kind + ":" + why);
-        kino.log("fallo " + s.kind + ": " + why);
-        return { ok: false };
-      }),
-  }));
   const got = [];
-  // Gana el primero que responda. Solo se espera un poco más (hasta 900 ms) cuando varios
-  // iban a terminar casi al mismo tiempo, para ofrecer 1-2 alternativas sin frenar el inicio.
-  let graceUntil = null;
-  const sleep = typeof kino.sleep === "function" ? kino.sleep : null;
-  while (got.length < 3 && jobs.length) {
-    const left = (graceUntil || deadline) - Date.now();
-    if (left <= 0) break;
-    const race = sleep
-      ? await Promise.race([
-          Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r })))),
-          sleep(Math.min(left, 500)).then(() => ({ timeout: true })),
-        ])
-      : await Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r }))));
-    if (race.timeout) continue;
-    jobs.splice(race.i, 1);
-    if (race.r.ok) {
-      got.push(race.r.st);
-      if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 900);
+  const reasons = [];
+  for (const s of list) {
+    try {
+      const st = s.kind === "dood" ? await resolveDood(s.url) : await resolveByse(s.url);
+      got.push(st);
+      if (got.length >= 3) break;
+    } catch (e) {
+      const why = String((e && e.code) || (e && e.message) || e);
+      reasons.push(s.kind + ":" + why);
+      kino.log("fallo " + s.kind + ": " + why);
     }
   }
   if (!got.length) {
