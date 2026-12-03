@@ -6,7 +6,7 @@
   "apiVersion": 6,
   "browser": true,
   "entry": "plugin.js",
-  "icon": "icon.png",
+  "icon": "",
   "author": "ghosti-vc",
   "hosts": [
     "pelisxd.com",
