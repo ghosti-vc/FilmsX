@@ -1,6 +1,7 @@
 const UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 const BASE = "https://pelisxd.com";
+const ID = "pelisxd";
 
 function fail(code, detail, opts) {
   try {
@@ -65,15 +66,18 @@ async function get(url, extra) {
   return r;
 }
 
+// Busca tarjetas de película en el HTML. La clase puede traer otras clases antes o después
+// de "MovieCard" (p. ej. class="grid-item MovieCard lazy"), así que no se exige que la
+// clase empiece justo con ese nombre: solo que la palabra "MovieCard" aparezca en algún lugar.
 function cardList(html) {
   const out = [];
   const re =
-    /<a[^>]*class="MovieCard[^"]*"[^>]*href="(?:https:\/\/pelisxd\.com)?\/pelicula\/([^"]+)"[^>]*>([\s\S]{0,1600}?)<\/a>/g;
+    /<a[^>]*class="[^"]*\bMovieCard\w*\b[^"]*"[^>]*href="(?:https:\/\/pelisxd\.com)?\/pelicula\/([^"]+)"[^>]*>([\s\S]{0,1600}?)<\/a>/g;
   let m;
   while ((m = re.exec(html))) {
     const chunk = m[2];
     const img = /src="([^"]+)"/.exec(chunk);
-    const title = /<h3[^>]*>([^<]+)<\/h3>/.exec(chunk);
+    const title = /<h[23][^>]*>([^<]+)<\/h[23]>/.exec(chunk);
     const year = /__year">(\d{4})</.exec(chunk);
     const rate = /⭐\s*(?:<!-- -->)?([\d.]+)/.exec(chunk);
     if (!title) continue;
@@ -93,10 +97,12 @@ function cardList(html) {
 }
 
 function pretty(slug) {
-  const p = slug.replace(/-/g, " ").trim();
+  const p = String(slug || "").replace(/-/g, " ").trim();
   return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
+// Respaldo: si cardList() no encuentra tarjetas (p. ej. la página de búsqueda usa otra
+// plantilla), se buscan directamente los enlaces a /pelicula/<slug>, sin depender de clases.
 function linkList(html) {
   const out = [];
   const seen = {};
@@ -164,9 +170,13 @@ export async function home() {
 }
 
 export async function search(q) {
+  kino.log("search() llamado, tipo=" + typeof q + " valor=" + JSON.stringify(q).slice(0, 100));
   let term = "";
   if (typeof q === "string") term = q;
   else if (q && typeof q.q === "string" && q.q) term = q.q;
+  else if (q && typeof q.query === "string" && q.query) term = q.query;
+  else if (q && typeof q.text === "string" && q.text) term = q.text;
+  else if (q && typeof q.term === "string" && q.term) term = q.term;
   else if (q && typeof q.originalTitle === "string") term = q.originalTitle;
   term = term.trim();
   if (!term) return [];
@@ -179,9 +189,9 @@ export async function search(q) {
     seen[it.id] = 1;
     out.push(it);
   }
+  kino.log("búsqueda '" + term.slice(0, 40) + "': " + out.length + " resultados (bytes=" + html.length + ")");
   return out.slice(0, 100);
 }
-
 export async function details(id) {
   const slug = String(id).split(":")[1] || String(id);
   const r = await get(BASE + "/pelicula/" + slug);
@@ -544,6 +554,7 @@ export async function resolve(ref) {
       /* ignora */
     }
   }
+  kino.log("servidores=" + urls.length);
   if (!urls.length) {
     fail("not_found", slug, {
       userMessage: t("Este título no tiene servidores.", "This title has no servers."),
@@ -557,17 +568,40 @@ export async function resolve(ref) {
   }
   if (!list.length) fail("unavailable", "sin servidores conocidos");
 
-  const got = [];
+  // Se prueban todos los servidores a la vez (antes era uno por uno): el que responda
+  // primero ya no espera a que los lentos (el PoW de Byse puede tardar varios segundos) terminen.
+  const deadline = Date.now() + 18000;
   const reasons = [];
-  for (const s of list) {
-    try {
-      const st = s.kind === "dood" ? await resolveDood(s.url) : await resolveByse(s.url);
-      got.push(st);
-      if (got.length >= 3) break;
-    } catch (e) {
-      const why = String((e && e.code) || (e && e.message) || e);
-      reasons.push(s.kind + ":" + why);
-      kino.log("fallo " + s.kind + ": " + why);
+  let jobs = list.slice(0, 6).map((s) => ({
+    s,
+    p: (s.kind === "dood" ? resolveDood(s.url) : resolveByse(s.url))
+      .then((st) => ({ ok: true, st }))
+      .catch((e) => {
+        const why = String((e && e.code) || (e && e.message) || e);
+        reasons.push(s.kind + ":" + why);
+        kino.log("fallo " + s.kind + ": " + why);
+        return { ok: false };
+      }),
+  }));
+  const got = [];
+  // Gana el primero que responda. Solo se espera un poco más (hasta 900 ms) cuando varios
+  // iban a terminar casi al mismo tiempo, para ofrecer 1-2 alternativas sin frenar el inicio.
+  let graceUntil = null;
+  const sleep = typeof kino.sleep === "function" ? kino.sleep : null;
+  while (got.length < 3 && jobs.length) {
+    const left = (graceUntil || deadline) - Date.now();
+    if (left <= 0) break;
+    const race = sleep
+      ? await Promise.race([
+          Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r })))),
+          sleep(Math.min(left, 500)).then(() => ({ timeout: true })),
+        ])
+      : await Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r }))));
+    if (race.timeout) continue;
+    jobs.splice(race.i, 1);
+    if (race.r.ok) {
+      got.push(race.r.st);
+      if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 900);
     }
   }
   if (!got.length) {
