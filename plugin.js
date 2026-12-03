@@ -585,4 +585,4 @@ export async function resolve(ref) {
   }));
   if (alternatives.length) first.alternatives = alternatives;
   return first;
-}
+} 
