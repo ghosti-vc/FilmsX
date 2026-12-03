@@ -598,10 +598,9 @@ export async function resolve(ref) {
         ])
       : await Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r }))));
     if (race.timeout) continue;
-    const kind = jobs[race.i].s.kind;
     jobs.splice(race.i, 1);
     if (race.r.ok) {
-      got.push({ kind, st: race.r.st });
+      got.push(race.r.st);
       if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 900);
     }
   }
@@ -614,16 +613,11 @@ export async function resolve(ref) {
     });
   }
 
-  // Entre los que ya respondieron, se prefiere Dood como principal: no necesita resolver
-  // un PoW y arranca más rápido. Byse queda de alternativa aunque haya llegado primero.
-  const KIND_RANK = { dood: 0, byse: 1 };
-  got.sort((a, b) => (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9));
-
-  const first = got.shift().st;
+  const first = got.shift();
   const alternatives = got.map((g, i) => ({
-    url: g.st.url,
-    mime: g.st.mime,
-    headers: g.st.headers,
+    url: g.url,
+    mime: g.mime,
+    headers: g.headers,
     label: t("Servidor " + (i + 2), "Server " + (i + 2)),
   }));
   if (alternatives.length) first.alternatives = alternatives;
