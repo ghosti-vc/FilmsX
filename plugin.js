@@ -568,17 +568,41 @@ export async function resolve(ref) {
   }
   if (!list.length) fail("unavailable", "sin servidores conocidos");
 
-  const got = [];
+  // Se prueban todos los servidores a la vez (antes era uno por uno): el que responda
+  // primero ya no espera a que los lentos (el PoW de Byse puede tardar varios segundos) terminen.
+  const deadline = Date.now() + 18000;
   const reasons = [];
-  for (const s of list) {
-    try {
-      const st = s.kind === "dood" ? await resolveDood(s.url) : await resolveByse(s.url);
-      got.push(st);
-      if (got.length >= 3) break;
-    } catch (e) {
-      const why = String((e && e.code) || (e && e.message) || e);
-      reasons.push(s.kind + ":" + why);
-      kino.log("fallo " + s.kind + ": " + why);
+  let jobs = list.slice(0, 6).map((s) => ({
+    s,
+    p: (s.kind === "dood" ? resolveDood(s.url) : resolveByse(s.url))
+      .then((st) => ({ ok: true, st }))
+      .catch((e) => {
+        const why = String((e && e.code) || (e && e.message) || e);
+        reasons.push(s.kind + ":" + why);
+        kino.log("fallo " + s.kind + ": " + why);
+        return { ok: false };
+      }),
+  }));
+  const got = [];
+  // Gana el primero que responda. Solo se espera un poco más (hasta 900 ms) cuando varios
+  // iban a terminar casi al mismo tiempo, para ofrecer 1-2 alternativas sin frenar el inicio.
+  let graceUntil = null;
+  const sleep = typeof kino.sleep === "function" ? kino.sleep : null;
+  while (got.length < 3 && jobs.length) {
+    const left = (graceUntil || deadline) - Date.now();
+    if (left <= 0) break;
+    const race = sleep
+      ? await Promise.race([
+          Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r })))),
+          sleep(Math.min(left, 500)).then(() => ({ timeout: true })),
+        ])
+      : await Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r }))));
+    if (race.timeout) continue;
+    const kind = jobs[race.i].s.kind;
+    jobs.splice(race.i, 1);
+    if (race.r.ok) {
+      got.push({ kind, st: race.r.st });
+      if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 900);
     }
   }
   if (!got.length) {
@@ -590,11 +614,16 @@ export async function resolve(ref) {
     });
   }
 
-  const first = got.shift();
+  // Entre los que ya respondieron, se prefiere Dood como principal: no necesita resolver
+  // un PoW y arranca más rápido. Byse queda de alternativa aunque haya llegado primero.
+  const KIND_RANK = { dood: 0, byse: 1 };
+  got.sort((a, b) => (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9));
+
+  const first = got.shift().st;
   const alternatives = got.map((g, i) => ({
-    url: g.url,
-    mime: g.mime,
-    headers: g.headers,
+    url: g.st.url,
+    mime: g.st.mime,
+    headers: g.st.headers,
     label: t("Servidor " + (i + 2), "Server " + (i + 2)),
   }));
   if (alternatives.length) first.alternatives = alternatives;
