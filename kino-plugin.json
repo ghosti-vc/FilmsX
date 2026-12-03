@@ -2,7 +2,7 @@
   "id": "filmsx",
   "name": "FilmsX",
   "description": "Películas en español latino, con enlaces de Byse y DoodStream.",
-  "version": "1.0.10",
+  "version": "1.0.30",
   "apiVersion": 6,
   "browser": true,
   "entry": "plugin.js",
