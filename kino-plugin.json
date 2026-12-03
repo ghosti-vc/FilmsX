@@ -1,47 +1,23 @@
+
 {
-  "id": "filmsx",
-  "name": "FilmsX",
-  "description": "Películas y series en español. Para reproducir necesitas la app FilmsX abierta en el mismo aparato.",
-  "version": "0.2.3",
-  "apiVersion": 20,
+  "id": "pelisxd",
+  "name": "PelisXD",
+  "description": "Películas en español latino, con enlaces de Byse y DoodStream.",
+  "version": "1.0.0",
+  "apiVersion": 6,
+  "browser": true,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "author": "ghosti-vc",
-  "capabilities": [
-    "home",
-    "search",
-    "episodes",
-    "resolve"
-  ],
+  "author": "TU-USUARIO",
   "hosts": [
-    "albd.h4c5.com",
-    "escc.k5ca.com",
-    "esbbu.k5ca.com",
-    "mecc.k5ca.com",
-    "0000.k0j5n7.com",
-    "movievn.z3azky.com",
-    "movievn.m5e7.com"
+    "pelisxd.com",
+    "playmogo.com",
+    "doodstream.com",
+    "byseqekaho.com",
+    "fpgvjbo5k8c8rd.org",
+    "cloudatacdn.com",
+    "image.tmdb.org"
   ],
-  "fetchHosts": "any",
   "streamHosts": "any",
-  "settings": [
-    {
-      "key": "port",
-      "type": "text",
-      "label": "Puerto de FilmsX",
-      "labelEn": "FilmsX port",
-      "default": "",
-      "hint": "Número que muestra FilmsX al reproducir",
-      "hintEn": "Number FilmsX shows while playing"
-    },
-    {
-      "key": "did",
-      "type": "text",
-      "label": "ID del aparato",
-      "labelEn": "Device ID",
-      "default": "",
-      "hint": "Android ID del aparato (opcional)",
-      "hintEn": "Device Android ID (optional)"
-    }
-  ]
+  "capabilities": ["search", "home", "resolve", "download"]
 }
