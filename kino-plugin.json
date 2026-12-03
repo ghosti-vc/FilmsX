@@ -2,7 +2,7 @@
   "id": "filmsx",
   "name": "FilmsX",
   "description": "Películas en español latino, con enlaces de Byse y DoodStream.",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 6,
   "browser": true,
   "entry": "plugin.js",
@@ -18,5 +18,5 @@
     "image.tmdb.org"
   ],
   "streamHosts": "any",
-  "capabilities": ["search", "home", "resolve", "download"]
+  "capabilities": ["search", "home", "resolve"]
 }
