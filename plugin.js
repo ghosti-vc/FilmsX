@@ -61,9 +61,6 @@ async function get(url, extra) {
   return r;
 }
 
-// Busca tarjetas de película en el HTML. La clase puede traer otras clases antes o después
-// de "MovieCard" (p. ej. class="grid-item MovieCard lazy"), así que no se exige que la
-// clase empiece justo con ese nombre: solo que la palabra "MovieCard" aparezca en algún lugar.
 function cardList(html) {
   const out = [];
   const re =
@@ -96,8 +93,6 @@ function pretty(slug) {
   return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
-// Respaldo: si cardList() no encuentra tarjetas (p. ej. la página de búsqueda usa otra
-// plantilla), se buscan directamente los enlaces a /pelicula/<slug>, sin depender de clases.
 function linkList(html) {
   const out = [];
   const seen = {};
@@ -211,6 +206,7 @@ export async function search(q) {
   kino.log("búsqueda '" + term.slice(0, 40) + "': " + out.length + " resultados (bytes=" + html.length + ")");
   return out.slice(0, 100);
 }
+
 export async function details(id) {
   const slug = String(id).split(":")[1] || String(id);
   const html = await page(slug);
@@ -268,9 +264,6 @@ async function resolveDood(url) {
     "sec-ch-ua-platform": '"Android"',
     "Upgrade-Insecure-Requests": "1",
   };
-  const pAlt = /playmogo/i.test(url)
-    ? null
-    : kino.fetch("https://playmogo.com/e/" + code, { headers: BROWSER }).then((r) => r.text()).catch(() => "");
   const r1 = await kino.fetch(url, { headers: BROWSER });
   let html = await r1.text();
   if (r1.status >= 300 && r1.status < 400) {
@@ -283,7 +276,8 @@ async function resolveDood(url) {
     }
   }
   if (!/pass_md5\//.test(html)) {
-    html = pAlt ? await pAlt : (await (await kino.fetch("https://playmogo.com/e/" + code, { headers: BROWSER })).text());
+    const r3 = await kino.fetch("https://playmogo.com/e/" + code, { headers: BROWSER });
+    html = await r3.text();
   }
   if (!/pass_md5\//.test(html)) {
     let cap = null;
@@ -329,8 +323,6 @@ async function resolveDood(url) {
     headers: { Referer: "https://playmogo.com/", "User-Agent": UA },
   };
 }
-
-let HASTA = 0;
 
 const BE = 512;
 const LT = BE - 1;
@@ -456,28 +448,19 @@ function zeroBits(t, n) {
   return e;
 }
 
-async function solvePow(nonce, bits, tope) {
+async function solvePow(nonce, bits) {
   if (bits <= 0) return "0";
   const prefix = nonce + ":";
   const words = bits > 32 ? 8 : 1;
   const base = digestState(prefix, SEED);
-  const limit = Date.now() + Math.max(1500, tope || 15000);
-  const t0 = Date.now();
+  const limit = Date.now() + 15000;
   let i = 0;
   for (;;) {
-    for (let c = 0; c < 64; c++) {
-      if (zeroBits(digestFrom(base, String(i), words), words) >= bits) {
-        kino.log("pow bits=" + bits + " intentos=" + i + " ms=" + (Date.now() - t0));
-        return String(i);
-      }
+    for (let c = 0; c < 1024; c++) {
+      if (zeroBits(digestFrom(base, String(i), words), words) >= bits) return String(i);
       i++;
     }
-    if (Date.now() > limit) {
-      kino.log("pow sin resolver bits=" + bits + " intentos=" + i);
-      return null;
-    }
-    // Cede el hilo para que Dood y la red sigan avanzando mientras Byse calcula.
-    if (typeof kino.sleep === "function") await kino.sleep(1);
+    if (Date.now() > limit) return null;
   }
 }
 
@@ -528,7 +511,7 @@ async function resolveByse(url) {
   if (ch.status >= 400) fail("unavailable", "captcha");
   const j = await ch.json();
   if (!j || !j.pow_nonce) fail("unavailable", "captcha");
-  const sol = await solvePow(j.pow_nonce, j.pow_difficulty || 16, HASTA - Date.now() - 2500);
+  const sol = await solvePow(j.pow_nonce, j.pow_difficulty || 16);
   if (sol === null) fail("unavailable", "pow");
   const v = await kino.fetch(api + "/captcha/verify", {
     method: "POST",
@@ -629,56 +612,42 @@ export async function resolve(ref) {
   }
   if (!dood.length && !byse.length) fail("unavailable", "sin servidores conocidos");
 
-  // Dood es red pura: arranca de inmediato y en paralelo. Byse gasta CPU del único hilo
-  // (su prueba de trabajo), así que solo entra si Dood no responde pronto o falla.
-  const t0 = Date.now();
-  const deadline = t0 + 18000;
-  HASTA = deadline;
+  // Dood es red pura y arranca en paralelo; de Byse solo dos, porque su PoW gasta CPU del
+  // único hilo y lanzar más de dos solo reparte el mismo tiempo entre todos.
+  const list = dood.concat(byse.slice(0, 2)).slice(0, 4);
+
+  const deadline = Date.now() + 18000;
   const reasons = [];
-  const sleep = typeof kino.sleep === "function" ? kino.sleep : null;
-  const trabajos = new Map();
-  let n = 0;
-  const lanza = (s) => {
-    const id = n++;
-    const ini = Date.now();
-    trabajos.set(id, (s.kind === "dood" ? resolveDood(s.url) : resolveByse(s.url))
-      .then((st) => { kino.log(s.kind + " ok " + (Date.now() - ini) + "ms"); return { id, r: { ok: true, st } }; })
+  const jobs = list.map((s) => ({
+    s,
+    p: (s.kind === "dood" ? resolveDood(s.url) : resolveByse(s.url))
+      .then((st) => ({ ok: true, st }))
       .catch((e) => {
         const why = String((e && e.code) || (e && e.message) || e);
         reasons.push(s.kind + ":" + why);
-        kino.log("fallo " + s.kind + ": " + why + " " + (Date.now() - ini) + "ms");
-        return { id, r: { ok: false } };
-      }));
-  };
-  let byseLanzado = false;
-  const lanzaByse = () => {
-    if (byseLanzado) return;
-    byseLanzado = true;
-    byse.slice(0, 2).forEach(lanza);
-  };
-  dood.slice(0, 3).forEach(lanza);
-  if (!dood.length) lanzaByse();
-
+        kino.log("fallo " + s.kind + ": " + why);
+        return { ok: false };
+      }),
+  }));
   const got = [];
   let graceUntil = null;
-  while (trabajos.size) {
+  const sleep = typeof kino.sleep === "function" ? kino.sleep : null;
+  while (got.length < 3 && jobs.length) {
     const left = (graceUntil || deadline) - Date.now();
     if (left <= 0) break;
-    if (!byseLanzado && !got.length && Date.now() - t0 > 5000) lanzaByse();
-    const espera = Array.from(trabajos.values());
-    if (sleep) espera.push(sleep(Math.min(left, 250)).then(() => null));
-    const x = await Promise.race(espera);
-    if (!x) continue;
-    trabajos.delete(x.id);
-    if (x.r.ok) {
-      got.push(x.r.st);
-      if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 150);
-    } else if (!trabajos.size && !got.length) {
-      lanzaByse();
+    const race = sleep
+      ? await Promise.race([
+          Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r })))),
+          sleep(Math.min(left, 300)).then(() => ({ timeout: true })),
+        ])
+      : await Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r }))));
+    if (race.timeout) continue;
+    jobs.splice(race.i, 1);
+    if (race.r.ok) {
+      got.push(race.r.st);
+      if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 300);
     }
-    if (got.length >= 3) break;
   }
-  kino.log("resolve listo " + (Date.now() - t0) + "ms streams=" + got.length);
   if (!got.length) {
     fail("unavailable", reasons.join(","), {
       userMessage: t(
