@@ -132,6 +132,7 @@ function linkList(html) {
 
 const CACHE = new Map();
 const PAGE = new Map();
+const WARM = new Set();
 const CACHE_MS = 20 * 60 * 1000;
 const PAGE_MS = 10 * 60 * 1000;
 const CACHE_MAX = 40;
@@ -150,6 +151,18 @@ async function page(slug) {
   PAGE.set(slug, { until: Date.now() + PAGE_MS, html });
   prune(PAGE, CACHE_MAX);
   return html;
+}
+
+// Deja la película resuelta en segundo plano mientras la persona lee la ficha.
+function warm(slug) {
+  const hit = CACHE.get(slug);
+  if (hit && Date.now() < hit.until) return;
+  if (WARM.has(slug)) return;
+  WARM.add(slug);
+  resolve(slug)
+    .then(() => kino.log("warm: listo"))
+    .catch(() => kino.log("warm: falló"))
+    .then(() => WARM.delete(slug));
 }
 
 export async function home() {
@@ -184,7 +197,6 @@ export async function home() {
 }
 
 export async function search(q) {
-  kino.log("search() llamado, tipo=" + typeof q + " valor=" + JSON.stringify(q).slice(0, 100));
   let term = "";
   if (typeof q === "string") term = q;
   else if (q && typeof q.q === "string" && q.q) term = q.q;
@@ -220,6 +232,7 @@ export async function details(id) {
   } catch (e) {
     fail("not_found", slug);
   }
+  warm(slug);
   const item = {
     id: slug,
     ref: slug,
@@ -251,19 +264,23 @@ function rand(n) {
   return s;
 }
 
-async function resolveDood(url) {
+const BROWSER = {
+  "User-Agent": UA,
+  Accept:
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
+  "sec-ch-ua": '"Chromium";v="120", "Not:A-Brand";v="99"',
+  "sec-ch-ua-mobile": "?1",
+  "sec-ch-ua-platform": '"Android"',
+  "Upgrade-Insecure-Requests": "1",
+};
+
+// allowBrowser: el navegador oculto solo se usa como último recurso. Su WebView pelea por la
+// CPU con el PoW de Byse y en playmogo casi siempre acaba en captcha, así que en el camino
+// normal estorba más de lo que ayuda.
+async function resolveDood(url, allowBrowser) {
   const code = (/\/e\/([a-z0-9]+)/i.exec(url) || [])[1];
   if (!code) fail("not_found", url);
-  const BROWSER = {
-    "User-Agent": UA,
-    Accept:
-      "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-    "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
-    "sec-ch-ua": '"Chromium";v="120", "Not:A-Brand";v="99"',
-    "sec-ch-ua-mobile": "?1",
-    "sec-ch-ua-platform": '"Android"',
-    "Upgrade-Insecure-Requests": "1",
-  };
   const r1 = await kino.fetch(url, { headers: BROWSER });
   let html = await r1.text();
   if (r1.status >= 300 && r1.status < 400) {
@@ -280,12 +297,13 @@ async function resolveDood(url) {
     html = await r3.text();
   }
   if (!/pass_md5\//.test(html)) {
+    if (!allowBrowser) fail("unavailable", "dood sin token");
     let cap = null;
     try {
       cap = await kino.browser.capture(url, {
         match: "pass_md5|\\.m3u8|\\.mp4",
         autoplay: true,
-        timeoutMs: 12000,
+        timeoutMs: 10000,
       });
     } catch (e) {
       cap = null;
@@ -307,6 +325,7 @@ async function resolveDood(url) {
         };
       }
     }
+    fail("unavailable", "dood sin video");
   }
   const pm = /pass_md5\/([^"'/\s]+)\/([a-z0-9]+)/i.exec(html);
   if (!pm) fail("unavailable", "sin token");
@@ -607,20 +626,21 @@ export async function resolve(ref) {
   const dood = [];
   const byse = [];
   for (const u of urls) {
-    if (/dood|playmogo|dooood/i.test(u)) dood.push({ kind: "dood", url: u });
-    else if (/byse|fpgvjbo|\/g03k\//i.test(u)) byse.push({ kind: "byse", url: u });
+    if (/dood|playmogo|dooood/i.test(u)) dood.push(u);
+    else if (/byse|fpgvjbo|\/g03k\//i.test(u)) byse.push(u);
   }
   if (!dood.length && !byse.length) fail("unavailable", "sin servidores conocidos");
 
-  // Dood es red pura y arranca en paralelo; de Byse solo dos, porque su PoW gasta CPU del
-  // único hilo y lanzar más de dos solo reparte el mismo tiempo entre todos.
-  const list = dood.concat(byse.slice(0, 2)).slice(0, 4);
+  // Dood entra sin navegador (rápido) y de Byse solo dos, porque su PoW gasta el único hilo.
+  const list = dood.slice(0, 2).map((u) => ({ kind: "dood", url: u }))
+    .concat(byse.slice(0, 2).map((u) => ({ kind: "byse", url: u })))
+    .slice(0, 4);
 
   const deadline = Date.now() + 18000;
   const reasons = [];
   const jobs = list.map((s) => ({
     s,
-    p: (s.kind === "dood" ? resolveDood(s.url) : resolveByse(s.url))
+    p: (s.kind === "dood" ? resolveDood(s.url, false) : resolveByse(s.url))
       .then((st) => ({ ok: true, st }))
       .catch((e) => {
         const why = String((e && e.code) || (e && e.message) || e);
@@ -648,6 +668,18 @@ export async function resolve(ref) {
       if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 300);
     }
   }
+
+  // Último recurso: el navegador, y solo con Dood, cuando no quedó nada.
+  if (!got.length && dood.length && typeof kino.browser === "object") {
+    kino.log("último recurso: navegador");
+    try {
+      const st = await resolveDood(dood[0], true);
+      if (st) got.push(st);
+    } catch (e) {
+      reasons.push("dood-browser:" + String((e && e.code) || "fail"));
+    }
+  }
+
   if (!got.length) {
     fail("unavailable", reasons.join(","), {
       userMessage: t(
