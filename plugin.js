@@ -128,11 +128,10 @@ function linkList(html) {
   return out;
 }
 
-// ---- Caché y resoluciones en curso -------------------------------------------------------------
+// ---- Caché ------------------------------------------------------------------------------------
 
 const CACHE = new Map();
 const PAGE = new Map();
-const FLIGHT = new Map();
 const CACHE_MS = 20 * 60 * 1000;
 const PAGE_MS = 10 * 60 * 1000;
 const CACHE_MAX = 40;
@@ -151,16 +150,6 @@ async function page(slug) {
   PAGE.set(slug, { until: Date.now() + PAGE_MS, html });
   prune(PAGE, CACHE_MAX);
   return html;
-}
-
-// Deja la película resuelta mientras la persona lee la ficha. Si el play llega antes de que
-// termine, se cuelga de esta misma promesa: un solo PoW, no dos compitiendo.
-function warm(slug) {
-  const hit = CACHE.get(slug);
-  if (hit && Date.now() < hit.until) return;
-  resolveFast(slug)
-    .then(() => kino.log("warm: listo"))
-    .catch((e) => kino.log("warm: falló " + String((e && e.code) || e)));
 }
 
 export async function home() {
@@ -195,6 +184,7 @@ export async function home() {
 }
 
 export async function search(q) {
+  kino.log("search() llamado, tipo=" + typeof q + " valor=" + JSON.stringify(q).slice(0, 100));
   let term = "";
   if (typeof q === "string") term = q;
   else if (q && typeof q.q === "string" && q.q) term = q.q;
@@ -230,7 +220,6 @@ export async function details(id) {
   } catch (e) {
     fail("not_found", slug);
   }
-  warm(slug);
   const item = {
     id: slug,
     ref: slug,
@@ -262,20 +251,19 @@ function rand(n) {
   return s;
 }
 
-const BROWSER = {
-  "User-Agent": UA,
-  Accept:
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-  "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
-  "sec-ch-ua": '"Chromium";v="120", "Not:A-Brand";v="99"',
-  "sec-ch-ua-mobile": "?1",
-  "sec-ch-ua-platform": '"Android"',
-  "Upgrade-Insecure-Requests": "1",
-};
-
-async function resolveDood(url, allowBrowser) {
+async function resolveDood(url) {
   const code = (/\/e\/([a-z0-9]+)/i.exec(url) || [])[1];
   if (!code) fail("not_found", url);
+  const BROWSER = {
+    "User-Agent": UA,
+    Accept:
+      "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
+    "sec-ch-ua": '"Chromium";v="120", "Not:A-Brand";v="99"',
+    "sec-ch-ua-mobile": "?1",
+    "sec-ch-ua-platform": '"Android"',
+    "Upgrade-Insecure-Requests": "1",
+  };
   const r1 = await kino.fetch(url, { headers: BROWSER });
   let html = await r1.text();
   if (r1.status >= 300 && r1.status < 400) {
@@ -292,7 +280,6 @@ async function resolveDood(url, allowBrowser) {
     html = await r3.text();
   }
   if (!/pass_md5\//.test(html)) {
-    if (!allowBrowser) fail("unavailable", "dood sin token");
     let cap = null;
     try {
       cap = await kino.browser.capture(url, {
@@ -320,7 +307,6 @@ async function resolveDood(url, allowBrowser) {
         };
       }
     }
-    fail("unavailable", "dood sin video");
   }
   const pm = /pass_md5\/([^"'/\s]+)\/([a-z0-9]+)/i.exec(html);
   if (!pm) fail("unavailable", "sin token");
@@ -345,28 +331,17 @@ const LR = 2654435761;
 const HR = 2246822519;
 const BUF = new Uint32Array(BE);
 const OUT = new Uint32Array(8);
+const SEED = [1779033703, 3144134277, 1013904242, 2773480762];
 
 function rot(t, e) {
   return ((t << e) | (t >>> (32 - e))) >>> 0;
 }
 
-function mix(a0, a1, a2, a3) {
-  a0 = (a0 + a1) >>> 0;
-  a3 = rot(a3 ^ a0, 16);
-  a2 = (a2 + a3) >>> 0;
-  a1 = rot(a1 ^ a2, 12);
-  a0 = (a0 + a1) >>> 0;
-  a3 = rot(a3 ^ a0, 8);
-  a2 = (a2 + a3) >>> 0;
-  a1 = rot(a1 ^ a2, 7);
-  return a1;
-}
-
-function digestState(str) {
-  let a0 = 1779033703;
-  let a1 = 3144134277;
-  let a2 = 1013904242;
-  let a3 = 2773480762;
+function digestState(str, st) {
+  let a0 = st[0];
+  let a1 = st[1];
+  let a2 = st[2];
+  let a3 = st[3];
   for (let i = 0; i < str.length; i++) {
     a0 = (a0 + (str.charCodeAt(i) & 255)) >>> 0;
     a0 = rot(a0, 7);
@@ -382,12 +357,11 @@ function digestState(str) {
   return [a0, a1, a2, a3];
 }
 
-// Estado por argumentos: un array menos por intento, y en un millón de intentos eso pesa.
-function digestFrom(s0, s1, s2, s3, str, words) {
-  let a0 = s0;
-  let a1 = s1;
-  let a2 = s2;
-  let a3 = s3;
+function digestFrom(st, str, words) {
+  let a0 = st[0];
+  let a1 = st[1];
+  let a2 = st[2];
+  let a3 = st[3];
   for (let i = 0; i < str.length; i++) {
     a0 = (a0 + (str.charCodeAt(i) & 255)) >>> 0;
     a0 = rot(a0, 7);
@@ -478,22 +452,15 @@ async function solvePow(nonce, bits) {
   if (bits <= 0) return "0";
   const prefix = nonce + ":";
   const words = bits > 32 ? 8 : 1;
-  const st = digestState(prefix);
-  const t0 = Date.now();
-  const limit = t0 + 15000;
+  const base = digestState(prefix, SEED);
+  const limit = Date.now() + 15000;
   let i = 0;
   for (;;) {
     for (let c = 0; c < 1024; c++) {
-      if (zeroBits(digestFrom(st[0], st[1], st[2], st[3], String(i), words), words) >= bits) {
-        kino.log("pow bits=" + bits + " intentos=" + i + " ms=" + (Date.now() - t0));
-        return String(i);
-      }
+      if (zeroBits(digestFrom(base, String(i), words), words) >= bits) return String(i);
       i++;
     }
-    if (Date.now() > limit) {
-      kino.log("pow: agotado bits=" + bits + " intentos=" + i);
-      return null;
-    }
+    if (Date.now() > limit) return null;
   }
 }
 
@@ -608,133 +575,98 @@ async function resolveByse(url) {
   };
 }
 
-// Un solo trabajo por película: si el warm ya lo arrancó, el play espera ese, no abre otro.
-function resolveFast(slug) {
-  const hit = CACHE.get(slug);
-  if (hit && Date.now() < hit.until) return Promise.resolve(hit.stream);
-  const running = FLIGHT.get(slug);
-  if (running) return running;
-
-  const p = (async () => {
-    const html = await page(slug);
-    const urls = [];
-    const re = /\\?"v_source\\?":\\?"([A-Za-z0-9+/=]+)\\?"/g;
-    let m;
-    while ((m = re.exec(html))) {
-      try {
-        const u = atob(m[1]);
-        if (/^https?:\/\//.test(u)) urls.push(u);
-      } catch (e) {
-        /* ignora */
-      }
-    }
-    kino.log("servidores=" + urls.length);
-    if (!urls.length) {
-      fail("not_found", slug, {
-        userMessage: t("Este título no tiene servidores.", "This title has no servers."),
-      });
-    }
-
-    const dood = [];
-    const byse = [];
-    for (const u of urls) {
-      if (/dood|playmogo|dooood/i.test(u)) dood.push(u);
-      else if (/byse|fpgvjbo|\/g03k\//i.test(u)) byse.push(u);
-    }
-    if (!dood.length && !byse.length) fail("unavailable", "sin servidores conocidos");
-
-    const list = dood
-      .slice(0, 1)
-      .map((u) => ({ kind: "dood", url: u }))
-      .concat(byse.slice(0, 2).map((u) => ({ kind: "byse", url: u })))
-      .slice(0, 3);
-
-    const deadline = Date.now() + 18000;
-    const reasons = [];
-    const jobs = list.map((s) => ({
-      s,
-      p: (s.kind === "dood" ? resolveDood(s.url, false) : resolveByse(s.url))
-        .then((st) => ({ ok: true, st }))
-        .catch((e) => {
-          const why = String((e && e.code) || (e && e.message) || e);
-          reasons.push(s.kind + ":" + why);
-          kino.log("fallo " + s.kind + ": " + why);
-          return { ok: false };
-        }),
-    }));
-    const got = [];
-    let graceUntil = null;
-    const sleep = typeof kino.sleep === "function" ? kino.sleep : null;
-    while (got.length < 2 && jobs.length) {
-      const left = (graceUntil || deadline) - Date.now();
-      if (left <= 0) break;
-      const race = sleep
-        ? await Promise.race([
-            Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r })))),
-            sleep(Math.min(left, 250)).then(() => ({ timeout: true })),
-          ])
-        : await Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r }))));
-      if (race.timeout) continue;
-      jobs.splice(race.i, 1);
-      if (race.r.ok) {
-        got.push(race.r.st);
-        if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 250);
-      }
-    }
-    if (!got.length) fail("unavailable", reasons.join(",") || "sin servidores");
-
-    const first = got.shift();
-    if (got.length) {
-      first.alternatives = got.map((g, i) => ({
-        url: g.url,
-        mime: g.mime,
-        headers: g.headers,
-        label: t("Servidor " + (i + 2), "Server " + (i + 2)),
-      }));
-    }
-    CACHE.set(slug, { until: Date.now() + CACHE_MS, stream: first });
-    prune(CACHE, CACHE_MAX);
-    return first;
-  })();
-
-  FLIGHT.set(slug, p);
-  p.then(
-    () => FLIGHT.delete(slug),
-    () => FLIGHT.delete(slug)
-  );
-  return p;
-}
-
 export async function resolve(ref) {
   const slug = String(ref).split("|")[0];
-  try {
-    return await resolveFast(slug);
-  } catch (e) {
-    // Dood con captcha: último recurso, solo cuando ya no queda nada. El navegador no se
-    // puede usar desde el warm, así que este intento vive solo aquí.
-    if (typeof kino.browser !== "object") throw e;
-    const html = await page(slug).catch(() => "");
-    const dood = [];
-    const re = /\\?"v_source\\?":\\?"([A-Za-z0-9+/=]+)\\?"/g;
-    let m;
-    while ((m = re.exec(html))) {
-      try {
-        const u = atob(m[1]);
-        if (/dood|playmogo|dooood/i.test(u)) dood.push(u);
-      } catch (err) {
-        /* ignora */
-      }
-    }
-    if (!dood.length) throw e;
-    kino.log("último recurso: navegador");
+
+  const hit = CACHE.get(slug);
+  if (hit && Date.now() < hit.until) {
+    kino.log("resolve: en caché");
+    return hit.stream;
+  }
+
+  const html = await page(slug);
+
+  const urls = [];
+  const re = /\\?"v_source\\?":\\?"([A-Za-z0-9+/=]+)\\?"/g;
+  let m;
+  while ((m = re.exec(html))) {
     try {
-      const st = await resolveDood(dood[0], true);
-      CACHE.set(slug, { until: Date.now() + CACHE_MS, stream: st });
-      prune(CACHE, CACHE_MAX);
-      return st;
-    } catch (err) {
-      kino.log("navegador: " + String((err && err.code) || err));
-      throw e;
+      const u = atob(m[1]);
+      if (/^https?:\/\//.test(u)) urls.push(u);
+    } catch (e) {
+      /* ignora */
     }
   }
+  kino.log("servidores=" + urls.length);
+  if (!urls.length) {
+    fail("not_found", slug, {
+      userMessage: t("Este título no tiene servidores.", "This title has no servers."),
+    });
+  }
+
+  const dood = [];
+  const byse = [];
+  for (const u of urls) {
+    if (/dood|playmogo|dooood/i.test(u)) dood.push({ kind: "dood", url: u });
+    else if (/byse|fpgvjbo|\/g03k\//i.test(u)) byse.push({ kind: "byse", url: u });
+  }
+  if (!dood.length && !byse.length) fail("unavailable", "sin servidores conocidos");
+
+  // Dood es red pura y arranca en paralelo; de Byse solo dos, porque su PoW gasta CPU del
+  // único hilo y lanzar más de dos solo reparte el mismo tiempo entre todos.
+  const list = dood.concat(byse.slice(0, 2)).slice(0, 4);
+
+  const deadline = Date.now() + 18000;
+  const reasons = [];
+  const jobs = list.map((s) => ({
+    s,
+    p: (s.kind === "dood" ? resolveDood(s.url) : resolveByse(s.url))
+      .then((st) => ({ ok: true, st }))
+      .catch((e) => {
+        const why = String((e && e.code) || (e && e.message) || e);
+        reasons.push(s.kind + ":" + why);
+        kino.log("fallo " + s.kind + ": " + why);
+        return { ok: false };
+      }),
+  }));
+  const got = [];
+  let graceUntil = null;
+  const sleep = typeof kino.sleep === "function" ? kino.sleep : null;
+  while (got.length < 3 && jobs.length) {
+    const left = (graceUntil || deadline) - Date.now();
+    if (left <= 0) break;
+    const race = sleep
+      ? await Promise.race([
+          Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r })))),
+          sleep(Math.min(left, 300)).then(() => ({ timeout: true })),
+        ])
+      : await Promise.race(jobs.map((j, i) => j.p.then((r) => ({ i, r }))));
+    if (race.timeout) continue;
+    jobs.splice(race.i, 1);
+    if (race.r.ok) {
+      got.push(race.r.st);
+      if (!graceUntil) graceUntil = Math.min(deadline, Date.now() + 300);
+    }
+  }
+  if (!got.length) {
+    fail("unavailable", reasons.join(","), {
+      userMessage: t(
+        "Ningún servidor respondió. Prueba otro título o vuelve más tarde.",
+        "No server answered. Try another title or come back later."
+      ),
+    });
+  }
+
+  const first = got.shift();
+  const alternatives = got.map((g, i) => ({
+    url: g.url,
+    mime: g.mime,
+    headers: g.headers,
+    label: t("Servidor " + (i + 2), "Server " + (i + 2)),
+  }));
+  if (alternatives.length) first.alternatives = alternatives;
+
+  CACHE.set(slug, { until: Date.now() + CACHE_MS, stream: first });
+  prune(CACHE, CACHE_MAX);
+  return first;
 }
