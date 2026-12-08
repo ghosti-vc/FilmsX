@@ -3,7 +3,7 @@
   "name": "Films+",
   "color": "#B266FF",
   "description": "Películas en español latino, con enlaces de Byse y DoodStream.",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "apiVersion": 8,
   "browser": true,
   "entry": "plugin.js",
