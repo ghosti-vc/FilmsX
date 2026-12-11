@@ -4,7 +4,7 @@
   "color": "#B266FF",
   "icon": "Imag.png",
   "description": "Películas en español latino, con enlaces de Byse y DoodStream.",
-  "version": "3.1.6",
+  "version": "3.1.7",
   "apiVersion": 6,
   "browser": true,
   "entry": "plugin.js",
